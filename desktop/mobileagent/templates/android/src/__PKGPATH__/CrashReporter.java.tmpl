@@ -1,0 +1,85 @@
+package __PKG__;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.net.Uri;
+import android.os.Build;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** Saves every crash and shows it in CrashActivity instead of letting the app die silently. */
+public final class CrashReporter {
+    public static final String EXTRA_REPORT = "crash_report";
+
+    private CrashReporter() {}
+
+    public static void install(Context context) {
+        final Context app = context.getApplicationContext();
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            String report = build(app, thread, error);
+            save(app, report);
+            try {
+                Intent i = new Intent(app, CrashActivity.class);
+                i.putExtra(EXTRA_REPORT, report);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                app.startActivity(i);
+            } catch (Throwable t) {
+                if (previous != null) {
+                    previous.uncaughtException(thread, error);
+                    return;
+                }
+            }
+            // The crashed process must end: its main thread is dead and would only freeze.
+            android.os.Process.killProcess(android.os.Process.myPid());
+            System.exit(10);
+        });
+    }
+
+    static String build(Context app, Thread thread, Throwable error) {
+        StringWriter sw = new StringWriter();
+        error.printStackTrace(new PrintWriter(sw));
+        String version = "?";
+        try {
+            PackageInfo pi = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+            version = pi.versionName + " (" + pi.versionCode + ")";
+        } catch (Exception ignored) {
+        }
+        return "App: " + app.getPackageName() + " " + version + "\n"
+                + "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), " + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+                + "Time: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()) + "\n"
+                + "Thread: " + thread.getName() + "\n\n"
+                + sw;
+    }
+
+    static void save(Context app, String report) {
+        try (OutputStream o = new FileOutputStream(new File(app.getFilesDir(), "crash.txt"))) {
+            o.write(report.getBytes("UTF-8"));
+        } catch (Throwable ignored) {
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Download/MobileAgent/crashes/ (MediaStore, no permission needed) so the agent can read it.
+            try {
+                ContentValues v = new ContentValues();
+                v.put("_display_name", "crash-" + app.getPackageName() + "-" + System.currentTimeMillis() + ".txt");
+                v.put("mime_type", "text/plain");
+                v.put("relative_path", "Download/MobileAgent/crashes");
+                Uri uri = app.getContentResolver().insert(Uri.parse("content://media/external/downloads"), v);
+                if (uri != null) {
+                    try (OutputStream o = app.getContentResolver().openOutputStream(uri)) {
+                        if (o != null) o.write(report.getBytes("UTF-8"));
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+}

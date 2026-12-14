@@ -1,0 +1,39 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+app/build/
+output/
+build-log.txt
+*.apk
+*.aab
+*.exe
+
+# Local machine and secrets: never commit
+local.properties
+keystore.properties
+keystore/
+*.jks
+*.keystore
+.env
+
+# Desktop app (Python)
+desktop/.venv/
+desktop/build/
+desktop/dist/
+desktop/*.spec
+__pycache__/
+*.pyc
+
+# Backups, archives and other projects
+_old/
+_*.tgz
+_*.zip
+*.tgz
+Claude outputs/
+PocketPals/
+
+# Editors
+.idea/
+.vscode/
+*.iml

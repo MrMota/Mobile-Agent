@@ -1,0 +1,68 @@
+package __PKG__;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/** Runs in its own process (:crash) and shows the saved crash report. */
+public class CrashActivity extends Activity {
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        final String report = getIntent().getStringExtra(CrashReporter.EXTRA_REPORT) != null
+                ? getIntent().getStringExtra(CrashReporter.EXTRA_REPORT) : "No report";
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText("App crashed");
+        title.setTextSize(20);
+        root.addView(title);
+
+        TextView hint = new TextView(this);
+        hint.setText("Saved to Download/MobileAgent/crashes");
+        hint.setTextSize(13);
+        root.addView(hint);
+
+        LinearLayout buttons = new LinearLayout(this);
+        Button copy = new Button(this);
+        copy.setText("Copy");
+        copy.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("crash", report));
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+        });
+        Button restart = new Button(this);
+        restart.setText("Restart");
+        restart.setOnClickListener(v -> {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch != null) startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+            finish();
+        });
+        buttons.addView(copy);
+        buttons.addView(restart);
+        root.addView(buttons);
+
+        TextView body = new TextView(this);
+        body.setText(report);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextSize(11);
+        body.setTextIsSelectable(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobile Agent</string>
+    <string name="accessibility_label">Mobile Agent phone control</string>
+    <string name="accessibility_description">Lets the Mobile Agent see the app on screen and tap, type and scroll in it when you ask the agent to use another app. Everything runs on your phone and your own Ollama model. It only acts while the agent is working on a task, and a small pill on screen shows what it is doing with a Stop button.</string>
+</resources>

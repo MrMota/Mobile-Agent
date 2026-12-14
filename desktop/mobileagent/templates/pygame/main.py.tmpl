@@ -1,0 +1,291 @@
+"""__NAME__ - a pygame game.
+
+Structure: one Game object with scenes (menu, play, pause, game over), a fixed 960x540 canvas that scales to
+any window size, delta-time movement, particles, screen shake and a saved high score.
+
+Test hooks used by Mobile Agent's game_test:
+  MA_SMOKE_SECONDS=N  quit cleanly after N seconds (exit code 0)
+  MA_AUTOPLAY=1       start a game straight away and steer automatically
+"""
+import json
+import math
+import os
+import random
+import sys
+from array import array
+
+import pygame
+
+TITLE = "__NAME__"
+W, H = 960, 540
+FPS = 120
+BG = (11, 13, 20)
+INK = (238, 240, 245)
+MUTED = (122, 130, 150)
+ACCENT = (232, 179, 90)
+CYAN = (63, 182, 224)
+DANGER = (229, 72, 77)
+
+
+def resource_path(rel):
+    """Files bundled with the game (works from source and from the PyInstaller .exe)."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
+
+
+def save_dir():
+    d = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), TITLE)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def load_best():
+    try:
+        with open(os.path.join(save_dir(), "save.json"), encoding="utf-8") as f:
+            return int(json.load(f).get("best", 0))
+    except (OSError, ValueError):
+        return 0
+
+
+def store_best(score):
+    try:
+        with open(os.path.join(save_dir(), "save.json"), "w", encoding="utf-8") as f:
+            json.dump({"best": score}, f)
+    except OSError:
+        pass
+
+
+def tone(freq, ms, volume=0.25):
+    """A short square-wave sound effect, generated so the game needs no sound files."""
+    init = pygame.mixer.get_init()
+    if not init:
+        return None
+    rate, _, channels = init
+    n = int(rate * ms / 1000)
+    half = max(1, int(rate / freq) // 2)
+    amp = 32767 * volume
+    samples = []
+    for i in range(n):
+        v = int((amp if (i // half) % 2 else -amp) * (1 - i / n))
+        samples.extend([v] * channels)
+    buf = array("h", samples)
+    try:
+        return pygame.mixer.Sound(buffer=buf.tobytes())
+    except pygame.error:
+        return None
+
+
+class Particle:
+    def __init__(self, x, y, color):
+        a = random.uniform(0, math.tau)
+        s = random.uniform(60, 260)
+        self.x, self.y = x, y
+        self.vx, self.vy = math.cos(a) * s, math.sin(a) * s
+        self.life = self.max_life = random.uniform(0.3, 0.8)
+        self.color = color
+
+    def update(self, dt):
+        self.life -= dt
+        self.x += self.vx * dt
+        self.y += self.vy * dt
+        self.vx *= 0.96
+        self.vy *= 0.96
+        return self.life > 0
+
+    def draw(self, surf, ox, oy):
+        r = max(1, int(4 * self.life / self.max_life))
+        pygame.draw.circle(surf, self.color, (int(self.x + ox), int(self.y + oy)), r)
+
+
+class Game:
+    def __init__(self):
+        pygame.init()
+        try:
+            pygame.mixer.init()
+        except pygame.error:
+            pass
+        flags = pygame.SCALED | pygame.RESIZABLE
+        self.screen = pygame.display.set_mode((W, H), flags)
+        pygame.display.set_caption(TITLE)
+        self.clock = pygame.time.Clock()
+        self.font = pygame.font.Font(None, 34)
+        self.big = pygame.font.Font(None, 96)
+        self.sfx_pick = tone(880, 80)
+        self.sfx_hit = tone(140, 260, 0.35)
+        self.autoplay = os.environ.get("MA_AUTOPLAY") == "1"
+        self.smoke = float(os.environ.get("MA_SMOKE_SECONDS") or 0)
+        self.best = load_best()
+        self.scene = "menu"
+        self.time = 0.0
+        self.stars = [(random.uniform(0, W), random.uniform(0, H), random.uniform(10, 60)) for _ in range(90)]
+        self.reset()
+        if self.autoplay:
+            self.scene = "play"
+
+    def reset(self):
+        self.px, self.py = W / 2, H - 80
+        self.score = 0
+        self.lives = 3
+        self.rocks = []
+        self.coins = []
+        self.particles = []
+        self.spawn = 0.0
+        self.shake = 0.0
+        self.invuln = 0.0
+        self.elapsed = 0.0
+        self.bonus = 0.0
+
+    # ---------- input ----------
+    def handle(self, e):
+        if e.type == pygame.QUIT:
+            return False
+        if e.type == pygame.KEYDOWN:
+            if e.key == pygame.K_ESCAPE:
+                if self.scene == "play":
+                    self.scene = "pause"
+                elif self.scene == "pause":
+                    self.scene = "play"
+                else:
+                    return False
+            elif e.key in (pygame.K_RETURN, pygame.K_SPACE):
+                if self.scene in ("menu", "over"):
+                    self.reset()
+                    self.scene = "play"
+                elif self.scene == "pause":
+                    self.scene = "play"
+            elif e.key == pygame.K_p and self.scene in ("play", "pause"):
+                self.scene = "pause" if self.scene == "play" else "play"
+        if e.type == pygame.MOUSEBUTTONDOWN and self.scene in ("menu", "over"):
+            self.reset()
+            self.scene = "play"
+        return True
+
+    # ---------- update ----------
+    def update(self, dt):
+        self.time += dt
+        self.stars = [(x, (y + s * dt) % H, s) for x, y, s in self.stars]
+        self.particles = [p for p in self.particles if p.update(dt)]
+        self.shake = max(0.0, self.shake - dt * 3)
+        if self.scene != "play":
+            return
+        self.elapsed += dt
+        keys = pygame.key.get_pressed()
+        dx = (keys[pygame.K_RIGHT] or keys[pygame.K_d]) - (keys[pygame.K_LEFT] or keys[pygame.K_a])
+        dy = (keys[pygame.K_DOWN] or keys[pygame.K_s]) - (keys[pygame.K_UP] or keys[pygame.K_w])
+        if self.autoplay:
+            target = min(self.coins, key=lambda c: abs(c[0] - self.px), default=(W / 2, H - 80))
+            dx = (target[0] > self.px + 8) - (target[0] < self.px - 8)
+            dy = 0
+        speed = 380
+        self.px = min(max(self.px + dx * speed * dt, 20), W - 20)
+        self.py = min(max(self.py + dy * speed * dt, 40), H - 30)
+
+        difficulty = 1 + self.elapsed / 30
+        self.spawn -= dt
+        if self.spawn <= 0:
+            self.spawn = max(0.18, 0.7 / difficulty)
+            self.rocks.append([random.uniform(20, W - 20), -20, random.uniform(140, 220) * difficulty, random.uniform(10, 22)])
+            if random.random() < 0.35:
+                self.coins.append([random.uniform(20, W - 20), -20, 160])
+        for r in self.rocks:
+            r[1] += r[2] * dt
+        for c in self.coins:
+            c[1] += c[2] * dt
+        self.rocks = [r for r in self.rocks if r[1] < H + 30]
+        self.coins = [c for c in self.coins if c[1] < H + 30]
+        self.invuln = max(0.0, self.invuln - dt)
+
+        for c in self.coins[:]:
+            if math.hypot(c[0] - self.px, c[1] - self.py) < 26:
+                self.coins.remove(c)
+                self.score += 10
+                self.burst(c[0], c[1], ACCENT, 14)
+                if self.sfx_pick:
+                    self.sfx_pick.play()
+        if self.invuln <= 0:
+            for r in self.rocks[:]:
+                if math.hypot(r[0] - self.px, r[1] - self.py) < r[3] + 12:
+                    self.rocks.remove(r)
+                    self.lives -= 1
+                    self.invuln = 1.2
+                    self.shake = 1.0
+                    self.burst(self.px, self.py, DANGER, 30)
+                    if self.sfx_hit:
+                        self.sfx_hit.play()
+                    if self.lives <= 0:
+                        self.scene = "over"
+                        if self.score > self.best:
+                            self.best = self.score
+                            store_best(self.best)
+                        if self.autoplay:
+                            self.reset()
+                            self.scene = "play"
+                    break
+        # survival points, a few per second, faster as it gets harder
+        self.bonus += dt * 5 * difficulty
+        if self.bonus >= 1:
+            self.score += int(self.bonus)
+            self.bonus -= int(self.bonus)
+
+    def burst(self, x, y, color, n):
+        self.particles += [Particle(x, y, color) for _ in range(n)]
+
+    # ---------- draw ----------
+    def text(self, s, font, color, center):
+        img = font.render(s, True, color)
+        self.screen.blit(img, img.get_rect(center=center))
+
+    def draw(self):
+        ox = oy = 0
+        if self.shake > 0:
+            ox = random.uniform(-8, 8) * self.shake
+            oy = random.uniform(-8, 8) * self.shake
+        self.screen.fill(BG)
+        for x, y, s in self.stars:
+            c = 60 + int(s * 2)
+            self.screen.set_at((int(x), int(y)), (c, c, c + 20))
+        for p in self.particles:
+            p.draw(self.screen, ox, oy)
+        if self.scene in ("play", "pause", "over"):
+            for r in self.rocks:
+                pygame.draw.circle(self.screen, (92, 98, 112), (int(r[0] + ox), int(r[1] + oy)), int(r[3]))
+                pygame.draw.circle(self.screen, (58, 62, 74), (int(r[0] + ox), int(r[1] + oy)), int(r[3]), 3)
+            for c in self.coins:
+                pulse = 7 + 2 * math.sin(self.time * 8)
+                pygame.draw.circle(self.screen, ACCENT, (int(c[0] + ox), int(c[1] + oy)), int(pulse))
+            if self.invuln <= 0 or int(self.time * 12) % 2 == 0:
+                x, y = self.px + ox, self.py + oy
+                pygame.draw.polygon(self.screen, CYAN, [(x, y - 18), (x - 14, y + 14), (x, y + 6), (x + 14, y + 14)])
+            hud = self.font.render(f"Score {self.score}    Best {self.best}    Lives {self.lives}", True, INK)
+            self.screen.blit(hud, (16, 12))
+        if self.scene == "menu":
+            self.text(TITLE, self.big, INK, (W / 2, H / 2 - 60))
+            self.text("Arrows or WASD to move · collect gold, dodge rocks", self.font, MUTED, (W / 2, H / 2 + 10))
+            if int(self.time * 2) % 2 == 0:
+                self.text("Press Enter to play", self.font, ACCENT, (W / 2, H / 2 + 60))
+        elif self.scene == "pause":
+            self.text("Paused", self.big, INK, (W / 2, H / 2 - 20))
+            self.text("Esc or P to resume", self.font, MUTED, (W / 2, H / 2 + 40))
+        elif self.scene == "over":
+            self.text("Game over", self.big, DANGER, (W / 2, H / 2 - 50))
+            self.text(f"Score {self.score}   Best {self.best}", self.font, INK, (W / 2, H / 2 + 15))
+            self.text("Enter to play again · Esc to quit", self.font, MUTED, (W / 2, H / 2 + 60))
+        pygame.display.flip()
+
+    def run(self):
+        running = True
+        while running:
+            dt = min(self.clock.tick(FPS) / 1000.0, 1 / 20)
+            for e in pygame.event.get():
+                if not self.handle(e):
+                    running = False
+            self.update(dt)
+            self.draw()
+            if self.smoke and self.time >= self.smoke:
+                print(f"smoke test: ran {self.time:.1f} s, score {self.score}, scene {self.scene}")
+                running = False
+        pygame.quit()
+
+
+if __name__ == "__main__":
+    Game().run()
