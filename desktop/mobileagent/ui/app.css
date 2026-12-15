@@ -24,10 +24,11 @@ body {
   display: flex; flex-direction: column; overflow: hidden;
 }
 .room {
-  position: fixed; right: -2vw; bottom: -4vh; width: min(62vw, 820px); aspect-ratio: 1333 / 1512;
-  background: url(lab_room.webp) center bottom / contain no-repeat;
-  opacity: .42; pointer-events: none; z-index: 0;
-  mask-image: radial-gradient(closest-side, #000 70%, transparent);
+  /* the banner scene (phone, robot, PC) along the bottom of the window, fading up into the page */
+  position: fixed; left: 0; right: 0; bottom: 0; aspect-ratio: 2000 / 526; max-height: 46vh;
+  background: url(lab_scene.webp) center bottom / cover no-repeat;
+  opacity: .5; pointer-events: none; z-index: 0;
+  mask-image: linear-gradient(to bottom, transparent, #000 35%);
 }
 header, main { position: relative; z-index: 1; }
 button, input, select, textarea { font: inherit; color: inherit; }
