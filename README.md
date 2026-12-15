@@ -16,7 +16,7 @@ It runs on **your own models**: Ollama on your PC, any OpenAI-compatible server,
 | RAM | 32 GB |
 | OS | Windows 11 |
 | Model server | Ollama |
-| Main test model | `qwen4:30b-a3b`. It's larger than 12 GB, so Ollama splits it between the GPU and system RAM. It still ran full agent tasks end to end. |
+| Main test model | `qwen4:35b-a3b`. It's larger than 12 GB, so Ollama splits it between the GPU and system RAM. It still ran full agent tasks end to end. |
 
 On this setup the agent wrote and ran code, built and signed an Android APK, and built, tested and packaged a pygame game as an .exe.
 
@@ -93,7 +93,7 @@ The same agent as a Windows app in one exe. See [desktop/README.md](desktop/READ
 ### Desktop app (Ollama on the same PC)
 1. Install [Ollama](https://ollama.com) and pull a model, for example:
    ```
-   ollama pull qwen4:30b-a3b
+   ollama pull qwen4:35b-a3b
    ```
 2. Open Mobile Agent and go to **Settings > Model**.
 3. Choose **Ollama**. The URL is already `http://localhost:11434`.
@@ -128,8 +128,8 @@ Choose **OpenAI-compatible** in Settings, then give the base URL and an API key 
 
 ### Context window and model tips
 - The agent's system prompt and tool list are large. Use a context window of **16K or more**. The desktop app uses 16384 by default with Ollama.
-- Models trained for tool use work best: Qwen4:30b-a3b, Qwen3 and Qwen2.5 instruct models, Llama 3.1.
-- On a 12 GB card, models up to about 14B fit fully in VRAM and run fastest. 30B mixture-of-experts models such as `qwen3-coder:30b` also work, but Ollama splits them between the GPU and system RAM, so they're slower.
+- Models trained for tool use work best: qwen4:35b-a3b, Qwen3 and Qwen2.5 instruct models, Llama 3.1.
+- On a 12 GB card, models up to about 14B fit fully in VRAM and run fastest. 30–35B mixture-of-experts models such as `qwen4:35b-a3b` also work, but Ollama splits them between the GPU and system RAM, so they're slower.
 
 ### ComfyUI (Image and Video tabs)
 Start ComfyUI on the PC with `--listen 0.0.0.0` and allow port **8188** in the firewall. Then enter `http://<PC-IP>:8188` in the Image tab.
