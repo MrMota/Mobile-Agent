@@ -13,8 +13,9 @@
   <div class="brand"><img src="icon.png" alt="" width="28" height="28"><span>Mobile Agent</span></div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="chat" class="on">Chat</button>
+    <button role="tab" data-tab="image">Image</button>
+    <button role="tab" data-tab="video">Video</button>
     <button role="tab" data-tab="library">Library</button>
-    <button role="tab" data-tab="skills">Skills</button>
     <button role="tab" data-tab="settings">Settings</button>
   </nav>
   <div class="conn" id="conn" title="Connection"><i></i><span>Connecting…</span></div>
@@ -36,6 +37,7 @@
             <button data-p="Build me an Android tip calculator app and install it on my phone">Android app</button>
             <button data-p="Make a fun arcade game for PC and package it as an .exe">PC game</button>
             <button data-p="Search the web for the latest news on local AI models and summarize it">Web research</button>
+            <button data-p="Make me a poster for a summer music festival with ComfyUI">Image</button>
             <button data-p="Look through my workspace and tell me what is in it">Explore workspace</button>
           </div>
         </div>
@@ -67,34 +69,110 @@
     </aside>
   </section>
 
+
+  <!-- IMAGE -->
+  <section id="tab-image" class="tab page">
+    <div class="pagehead"><h1><span class="glyph">›</span>Image</h1><p class="muted">Text to image on your ComfyUI server</p></div>
+    <div class="glass setupcard" data-setup hidden>
+      <h3>Connect ComfyUI first</h3>
+      <p class="muted">Image and Video run on your ComfyUI server. Turn it on and set its address (on this PC: http://127.0.0.1:8188) in Settings &gt; MCP servers &gt; ComfyUI.</p>
+      <button class="ghost" data-goto="mcp">Open ComfyUI settings</button>
+    </div>
+    <div class="glass" data-studio>
+      <label>Model</label>
+      <div class="pills" id="imgModel"><button data-v="krea2" class="on">Krea 2</button><button data-v="ming">Ming Image</button></div>
+      <p class="muted small" id="imgModelHint"></p>
+      <label for="imgPrompt">Prompt</label>
+      <textarea id="imgPrompt" rows="5" placeholder="A rain-soaked neon street at night, reflections, cinematic"></textarea>
+      <label>Aspect ratio</label>
+      <div class="pills" id="imgRatio"></div>
+      <div class="switchrow"><div><b>Refine prompt</b><p class="muted small" id="imgExpandHint"></p></div><label class="switch"><input type="checkbox" id="imgExpand"><span></span></label></div>
+      <div class="runctl" data-kind="image"></div>
+    </div>
+    <div id="imgResults"></div>
+    <div class="recenthead" id="imgRecentHead" hidden><h3>Recent</h3><a data-goto="library">Library ›</a></div>
+    <div class="strip" id="imgRecent"></div>
+  </section>
+
+  <!-- VIDEO -->
+  <section id="tab-video" class="tab page">
+    <div class="pagehead"><h1><span class="glyph">›</span>Video</h1><p class="muted">Animate an image into a short clip with sound</p></div>
+    <div class="glass setupcard" data-setup hidden>
+      <h3>Connect ComfyUI first</h3>
+      <p class="muted">Image and Video run on your ComfyUI server. Turn it on and set its address (on this PC: http://127.0.0.1:8188) in Settings &gt; MCP servers &gt; ComfyUI.</p>
+      <button class="ghost" data-goto="mcp">Open ComfyUI settings</button>
+    </div>
+    <div class="glass" data-studio>
+      <label>First frame</label>
+      <div class="frame" id="vidFrame" hidden></div>
+      <div class="row"><button class="ghost" id="vidPick">Choose from PC</button><input type="file" id="vidFile" accept="image/*" hidden></div>
+      <p class="muted small" id="vidPickNote" hidden>Or pick a generated image</p>
+      <div class="strip" id="vidImages"></div>
+      <label for="vidPrompt">Prompt</label>
+      <textarea id="vidPrompt" rows="5" placeholder="Image 1: a robot at a lab bench. SHOT 1: slow push in. SHOT 2: it looks up. Audio: soft hum, beeps"></textarea>
+      <label>Length</label>
+      <div class="pills" id="vidLen"></div>
+      <label>Aspect ratio</label>
+      <div class="pills" id="vidRatio"></div>
+      <div class="switchrow"><div><b>Fast mode</b><p class="muted small" id="vidFastHint"></p></div><label class="switch"><input type="checkbox" id="vidFast" checked><span></span></label></div>
+      <div class="runctl" data-kind="video"></div>
+    </div>
+    <div id="vidResults"></div>
+  </section>
+
   <!-- LIBRARY -->
   <section id="tab-library" class="tab">
-    <div class="subtabs">
-      <button data-sub="files" class="on">Files</button>
-      <button data-sub="media">Media</button>
+    <div class="subtabs" data-group="lib">
+      <button data-sub="media" class="on">Media</button>
+      <button data-sub="files">Files</button>
       <span class="grow"></span>
       <button class="ghost" id="openWs">Open workspace folder</button>
     </div>
-    <div id="sub-files" class="sub on">
-      <div class="crumbs" id="crumbs"></div>
-      <div class="files" id="files"></div>
-    </div>
-    <div id="sub-media" class="sub">
+    <div id="sub-media" class="sub on" data-group="lib">
+      <p class="muted small">Everything the agent and the studio made: ComfyUI images and videos, screenshots, MCP files.</p>
       <div class="grid" id="media"></div>
     </div>
-  </section>
-
-  <!-- SKILLS -->
-  <section id="tab-skills" class="tab">
-    <div class="panel">
-      <h2>Skills</h2>
-      <p class="muted">Instruction packs the agent reads before a matching task. Folder: <code id="skillsDir"></code></p>
-      <div id="skills"></div>
+    <div id="sub-files" class="sub" data-group="lib">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="files" id="files"></div>
     </div>
   </section>
 
   <!-- SETTINGS -->
   <section id="tab-settings" class="tab">
+    <div class="subtabs" data-group="set">
+      <button data-sub="general" class="on">General</button>
+      <button data-sub="mcp">MCP servers</button>
+      <button data-sub="skills">Skills</button>
+    </div>
+
+    <div id="sub-mcp" class="sub" data-group="set">
+      <div class="panel">
+        <p class="muted">Servers give the agent more tools. ComfyUI is built in. Add any MCP server by URL or by the command that starts it, or ask the agent to create one, for example: <i>create an MCP server that tracks my expenses</i>.</p>
+        <div class="card">
+          <div class="cardhead"><div><h3>ComfyUI</h3><span class="muted small">built in · images and video</span></div><label class="switch"><input type="checkbox" id="comfyOn"><span></span></label></div>
+          <label for="comfyUrl">ComfyUI address</label>
+          <input id="comfyUrl" placeholder="http://127.0.0.1:8188" spellcheck="false">
+          <div class="row"><button class="primary" id="comfySave">Save and test</button><span class="stat" id="comfyStat"><i></i><span>Not checked</span></span></div>
+          <p class="muted small">On this PC the default address works. For ComfyUI on another PC, start it there with --listen 0.0.0.0 and allow port 8188 in its firewall.</p>
+          <label>Workflows</label>
+          <div class="wflist" id="wfList"></div>
+          <div class="row"><button class="ghost" id="wfImport">Import workflow (API JSON)</button><input type="file" id="wfFile" accept=".json,application/json" hidden><span class="muted small" id="wfNote"></span></div>
+        </div>
+        <div class="cardhead" style="margin-top:22px"><h2 style="margin:0">Your servers</h2><button class="primary" id="mcpAdd">Add server</button></div>
+        <div id="mcpList"></div>
+      </div>
+    </div>
+
+    <div id="sub-skills" class="sub" data-group="set">
+      <div class="panel">
+        <h2>Skills</h2>
+        <p class="muted">Instruction packs the agent reads before a matching task. Folder: <code id="skillsDir"></code></p>
+        <div id="skills"></div>
+      </div>
+    </div>
+
+    <div id="sub-general" class="sub on" data-group="set">
     <div class="panel">
       <h2>Model</h2>
       <div class="seg" id="backendSeg">
@@ -136,6 +214,12 @@
         <div><label>Workspace folder</label><input id="workspace"></div>
         <div><label>Max steps per run</label><input id="maxSteps" type="number" min="5" max="500"></div>
       </div>
+      <label class="check"><input type="checkbox" id="desktopControl"> Let the agent see the screen and use the mouse and keyboard (to play and test games and apps)</label>
+      <p class="muted">It asks once per task, clicks and types only in the window it picked, and stops as soon as you move the mouse.</p>
+      <div class="field">
+        <label>Vision model <span class="muted">(describes screenshots when the chat model cannot see images)</span></label>
+        <select id="visionModel"></select>
+      </div>
       <div class="field"><label>Custom instructions</label><textarea id="custom" rows="4" placeholder="Anything the agent should always know or do"></textarea></div>
       <div class="row"><button class="primary" id="saveAgent">Save</button><span class="muted" id="savedNote"></span></div>
 
@@ -158,7 +242,24 @@
       <pre class="log" id="setupLog" hidden></pre>
       <p class="muted small" id="about"></p>
     </div>
+    </div>
   </section>
+
+<dialog id="mcpDlg">
+  <form method="dialog" id="mcpForm">
+    <h3 id="mcpDlgTitle">Add MCP server</h3>
+    <label>Name</label><input id="mName" required>
+    <div class="seg" id="mKind"><button type="button" data-k="url" class="on">URL (HTTP / SSE)</button><button type="button" data-k="cmd">Command (local)</button></div>
+    <div data-k="url"><label>URL</label><input id="mUrl" placeholder="https://example.com/mcp" spellcheck="false">
+      <label>Header <span class="muted">(optional)</span></label><input id="mHeader" placeholder="Authorization: Bearer …" spellcheck="false"></div>
+    <div data-k="cmd" hidden><label>Command</label><input id="mCmd" placeholder="npx -y @modelcontextprotocol/server-filesystem C:\Users\me\Documents" spellcheck="false">
+      <label>Working folder <span class="muted">(optional)</span></label><input id="mCwd" spellcheck="false">
+      <label>Environment <span class="muted">(optional, one NAME=value per line)</span></label><textarea id="mEnv" rows="3" spellcheck="false"></textarea></div>
+    <p class="muted small">Streamable HTTP (…/mcp), SSE (…/sse) and local stdio servers all work.</p>
+    <p class="err small" id="mErr" hidden></p>
+    <div class="row end"><button type="button" class="ghost" id="mCancel">Cancel</button><button class="primary" id="mSave" value="save">Save and connect</button></div>
+  </form>
+</dialog>
 </main>
 <script src="app.js"></script>
 </body>

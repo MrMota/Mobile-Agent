@@ -190,3 +190,83 @@ input:focus, select:focus, textarea:focus { border-color: rgba(63, 182, 224, .55
 ::-webkit-scrollbar-thumb { background: rgba(140, 160, 200, .22); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
 @media (max-width: 1100px) { .planbox { display: none !important; } }
 @media (max-width: 860px) { .chats { display: none; } .bt, .field.two { grid-template-columns: 1fr; } }
+
+/* screenshots in tool results */
+details.tool .cam{margin-left:auto;color:var(--accent,#5ad1ff);font-size:12px;opacity:.8}
+details.tool .shots{display:flex;gap:8px;flex-wrap:wrap;padding:8px 10px 0}
+details.tool img.shot{max-width:min(100%,420px);border-radius:6px;border:1px solid rgba(255,255,255,.12);cursor:zoom-in}
+details.tool img.shot.big{max-width:100%;cursor:zoom-out}
+
+/* ---------------- Image / Video studio (same layout as the phone app) ---------------- */
+.tab.page { flex-direction: column; overflow: auto; padding: 22px max(22px, calc((100% - 760px) / 2)) 40px; gap: 16px; }
+.tab.page > * { flex-shrink: 0; }
+.pagehead h1 { margin: 0; font-size: 26px; font-weight: 650; display: flex; align-items: center; gap: 10px; }
+.pagehead p { margin: 4px 0 0; }
+.glyph { color: var(--cyan); font-family: "Cascadia Mono", Consolas, monospace; font-weight: 700; }
+.glass { background: rgba(18, 26, 44, .78); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 10px; backdrop-filter: blur(6px); }
+.glass label { margin-top: 4px; }
+.glass textarea { min-height: 110px; resize: vertical; line-height: 1.45; }
+.setupcard h3 { margin: 0; }
+.setupcard p { margin: 0; }
+.setupcard button { align-self: flex-start; }
+.pills { display: flex; gap: 8px; flex-wrap: wrap; }
+.pills button { border: 1px solid var(--line); background: rgba(10, 15, 28, .6); color: var(--muted); padding: 6px 14px; border-radius: 999px; }
+.pills button:hover { color: var(--text); }
+.pills button.on { background: rgba(63, 182, 224, .16); color: var(--text); border-color: rgba(63, 182, 224, .5); }
+.switchrow { display: flex; align-items: center; gap: 12px; }
+.switchrow > div { flex: 1; }
+.switchrow p { margin: 2px 0 0; }
+.switch { position: relative; width: 42px; height: 24px; flex: none; margin: 0; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch span { position: absolute; inset: 0; background: #26324a; border-radius: 999px; cursor: pointer; transition: background .15s; }
+.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #c8d0df; transition: transform .15s; }
+.switch input:checked + span { background: var(--cyan); }
+.switch input:checked + span::after { transform: translateX(18px); background: #06121c; }
+.switch input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.runctl { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.runctl .primary { min-height: 44px; }
+.bar { height: 4px; border-radius: 4px; background: #26324a; overflow: hidden; }
+.bar i { display: block; height: 100%; width: 35%; background: var(--cyan); border-radius: 4px; animation: slide 1.3s ease-in-out infinite; }
+@keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+.prog { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; color: var(--cyan); }
+.err { color: #ff9ea1; margin: 0; }
+.strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.thumb { position: relative; width: 96px; height: 96px; flex: none; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: var(--deep); cursor: pointer; }
+.thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.sel { border-color: var(--cyan); box-shadow: 0 0 0 2px rgba(63, 182, 224, .4); }
+.thumb .play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-style: normal; text-shadow: 0 0 8px #000; }
+.frame img { max-width: 100%; max-height: 320px; border-radius: 12px; border: 1px solid var(--line); display: block; }
+.result img, .result video { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 12px; background: #070b15; }
+.recenthead { display: flex; align-items: center; }
+.recenthead h3 { margin: 0; flex: 1; font-size: 15px; }
+.recenthead a { cursor: pointer; }
+.attach { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.attach img, .attach video { max-width: min(100%, 460px); max-height: 420px; border-radius: 12px; border: 1px solid var(--line); background: #070b15; }
+.attach img { cursor: pointer; }
+
+/* ---------------- Settings > MCP servers ---------------- */
+#tab-settings .subtabs { justify-content: center; padding-top: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.cardhead { display: flex; align-items: center; gap: 12px; }
+.cardhead > div:first-child { flex: 1; min-width: 0; }
+.cardhead h3 { margin: 0; font-size: 15px; }
+.stat { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; min-width: 0; }
+.stat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+.stat i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.stat.good i { background: var(--green); }
+.stat.bad i { background: var(--red); }
+.wflist { background: #0a1020; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.wflist > div { display: flex; gap: 8px; align-items: center; }
+.wflist code { flex: 1; }
+.mono { font-family: "Cascadia Mono", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srv [data-toggleopen] { cursor: pointer; }
+.srv .tools { display: flex; flex-direction: column; gap: 8px; }
+.srv .tools > div { display: flex; gap: 8px; }
+.srv .tools p { margin: 2px 0 0; }
+.row.end { justify-content: flex-end; }
+dialog { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 16px; width: min(560px, 92vw); padding: 18px 22px; }
+dialog::backdrop { background: rgba(4, 8, 16, .6); backdrop-filter: blur(2px); }
+dialog form { display: flex; flex-direction: column; gap: 8px; }
+dialog h3 { margin: 0 0 6px; }
+dialog .seg { align-self: flex-start; margin: 6px 0; }
+dialog form > div[data-k] { display: flex; flex-direction: column; gap: 8px; }

@@ -8,7 +8,9 @@ Message roles kept in a conversation:
 """
 from __future__ import annotations
 
+import base64
 import json
+from pathlib import Path
 import re
 import platform
 import threading
@@ -17,10 +19,11 @@ import uuid
 from datetime import date
 
 from . import buildenv as be
-from .config import ChatStore, new_conversation
-from .llm import AUTO_MODEL, Cancelled, LlmError, ToolCall, make_backend
+from . import control
+from .config import SHOTS_DIR, ChatStore, new_conversation
+from .llm import AUTO_MODEL, Cancelled, LlmError, OllamaBackend, ToolCall, make_backend
 from .textparse import parse_calls, repair_json, split_think, strip_for_display
-from .tools import READ, RISKY, WRITE, Ctx, all_tools, clip
+from .tools import CONTROL, READ, RISKY, WRITE, Ctx, all_tools, clip
 
 LEFTOVER_TAGS = re.compile(r"</?tool_call>|</?tool_result[^>]*>|<\|im_(?:start|end)\|>|<\|eot_id\|>")
 MODEL_ROLES = {"user", "assistant", "tool", "nudge", "summary"}
@@ -30,6 +33,16 @@ NUDGE_CUT_OFF = "Your reply was cut off by the output limit. Continue exactly wh
 NUDGE_EMPTY = "Your last reply was empty. Continue the task with a tool call, or give your final answer."
 NUDGE_FINAL = "Continue the task. If it is finished, give your final answer."
 SUMMARY_HEADER = "[Summary of the earlier conversation]"
+IMAGES_IN_HISTORY = 2          # the model sees the latest screenshots; older ones become text
+DESCRIBE_PROMPT = (
+    "You are the eyes of an AI agent that is playing and testing a program on a Windows PC. The image is {w}x{h} pixels. "
+    "Describe it so the agent can act without seeing it:\n"
+    "1. What screen this is (menu, gameplay, pause, game over, dialog, error, crash, blank/black...).\n"
+    "2. Every readable text, exactly (titles, buttons, score, lives, timers, messages, error text).\n"
+    "3. Buttons and other things to click or interact with, each with its centre as (x, y) pixels in this image.\n"
+    "4. For a game: the player, enemies, items and obstacles with (x, y) positions, which way things move if it shows, and dangers.\n"
+    "5. Anything that looks wrong: glitches, overlapping or cut-off text, things off screen, wrong colours, nothing drawn.\n"
+    "Be precise and brief. Do not guess at what is not visible.")
 COMPACT_INSTRUCTIONS = (
     "Summarize the conversation so far so the work can continue without it. Keep: the user's goal and every requirement, "
     "decisions made, files created or changed (full paths), commands that worked, errors still open, and what remains to do. "
@@ -55,11 +68,14 @@ class LoopGuard:
 
 
 class Agent:
-    def __init__(self, settings, skills):
+    def __init__(self, settings, skills, extra_tools=None):
         self.settings = settings
         self.skills = skills
         self.store = ChatStore()
-        self.tools = {t.name: t for t in all_tools()}
+        self._static_tools = all_tools()
+        self._extra_tools = extra_tools or (lambda: [])     # ComfyUI and MCP tools change while the app runs
+        self.tools = {}
+        self.refresh_tools()
         self.conv = new_conversation()
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
@@ -77,6 +93,16 @@ class Agent:
         self.connection = {"state": "unknown", "detail": ""}
         self.models: list[dict] = []
         self._last_stream = 0.0
+        self._vision_cache: dict = {}
+        self._control_stopped = ""
+
+    def refresh_tools(self):
+        tools = list(self._static_tools)
+        try:
+            tools += self._extra_tools()
+        except Exception:
+            pass
+        self.tools = {t.name: t for t in tools}
 
     # ---------------- state for the UI ----------------
     def bump(self):
@@ -184,6 +210,7 @@ class Agent:
         self.cancel = threading.Event()
         self.running = True
         self.always_allow = set()
+        self._control_stopped = ""
         self.bump()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -199,6 +226,7 @@ class Agent:
                     self.append(msg("note", f"Paused after {steps} steps, the limit set in Settings · Continue keeps going"))
                     break
                 steps += 1
+                self.refresh_tools()
                 self._maybe_compact()
                 self.status = "Thinking…"
                 self.bump()
@@ -246,7 +274,7 @@ class Agent:
                     break
                 stop_loop = False
                 for call in calls:
-                    if self.cancel.is_set():
+                    if self.cancel.is_set() or self._control_stopped:
                         break
                     result = self._execute(call)
                     verdict = guard.record(call.name, call.arguments, result["content"])
@@ -256,6 +284,9 @@ class Agent:
                     elif verdict == "stop":
                         stop_loop = True
                     self.append(result)
+                if self._control_stopped:
+                    self.append(msg("note", self._control_stopped.split(".")[0] + ". The agent let go of the mouse and keyboard · Continue to go on"))
+                    break
                 if self.cancel.is_set():
                     self.append(msg("note", "Stopped"))
                     break
@@ -272,6 +303,7 @@ class Agent:
             self.streaming = None
             self.append(msg("error", f"{type(e).__name__}: {e}"))
         finally:
+            control.release_all()
             self.running = False
             self.status = ""
             self.approval = None
@@ -298,7 +330,7 @@ class Agent:
         sdk, jdk, py = be.find_sdk(), be.find_jdk(), be.find_python()
         backend = f"OpenAI-compatible server at {s.get('openai_url')}" if s.get("backend") == "openai" else "Ollama"
         skills = [k for k in self.skills.list() if k["enabled"]]
-        lines = [
+        lines: list[str] = [
             f'You are Mobile Agent (desktop), an autonomous AI agent running on the user\'s Windows PC, powered by the model "{s.get("model")}" ({backend}).',
             "You get real work done with tools: read and write files, run commands, start programs, browse the web, build Android apps (APKs) and PC games, and follow or create skills.",
             "",
@@ -312,6 +344,22 @@ class Agent:
             "- Android apps: use android_new_project, android_build (crash checks + signed APK), android_install, android_logs. Only the Android framework (android.jar) is available: "
             "NO AndroidX, AppCompat, Material Components or RecyclerView. Activities extend android.app.Activity. Read the android-apk-builder skill first.",
             "- PC games: use game_new_project, game_test (headless crash test), game_run (window for the user), game_package (standalone .exe). Read the pc-game-builder skill first.",
+        ]
+        if s.get("comfy_enabled"):
+            lines.append(f"- ComfyUI at {s.get('comfy_url')}: comfy_generate_image (models krea2 or ming: ask the user which if they did not say), "
+                         "comfy_image_to_video, comfy_run_workflow for any imported workflow, comfy_status to check the server. Results are saved in comfyui/output.")
+        mcp_tools = [n for n in self.tools if n.startswith("mcp_") and "__" in n]
+        lines.append("- MCP servers add tools named mcp_<server>__<tool>" + (f" ({len(mcp_tools)} connected now)" if mcp_tools else "")
+                     + ". mcp_add_server connects one (an http URL or a local stdio command); the mcp-server-creator skill builds new ones.")
+        if s.get("desktop_control"):
+            lines += [
+                f"- You can SEE and USE the PC's mouse and keyboard ({self._vision_line()}): window_focus picks a window (the pid from game_run works), "
+                "then screen_look, mouse_click, mouse_move, mouse_drag, mouse_scroll, key_press, type_text and input_sequence act on it and return a screenshot. "
+                "Coordinates are pixels in the latest screenshot of that window. Use this to play-test games and apps for real, find bugs by playing, then fix the code, "
+                "stop the old process, game_run again and re-check. Look at every screenshot before the next input; never click blind. "
+                "If a tool says the user moved the mouse, stop controlling the PC.",
+            ]
+        lines += [
             "",
             "# How to work",
             "1. Understand the goal. For multi-step work, call update_plan with a short checklist and keep it updated.",
@@ -353,10 +401,26 @@ class Agent:
         msgs = self.conv["messages"]
         start = max((i for i, m in enumerate(msgs) if m["role"] == "summary"), default=0)
         out: list[dict] = []
+        # the latest screenshots go to a model that can see; older ones stay as their text
+        see = set()
+        if self._vision_mode()[0] == "direct":
+            with_img = [m["id"] for m in msgs[start:] if m["role"] == "tool" and m.get("images")]
+            see = set(with_img[-IMAGES_IN_HISTORY:])
+        pending: list[str] = []
+
+        def flush():
+            if pending:
+                out.append({"role": "user", "content": "[Screenshots from the tool results above, in order. Coordinates are pixels in each image.]",
+                            "images": list(pending)})
+                pending.clear()
+
         for m in msgs[start:]:
             role = m["role"]
             if role not in MODEL_ROLES:
                 continue
+            imgs = self._load_images(m) if m["id"] in see else []
+            if role != "tool" or text_mode:
+                flush()
             if role == "assistant":
                 calls = m.get("tool_calls") or []
                 if not m.get("content", "").strip() and not calls:
@@ -374,11 +438,16 @@ class Agent:
                 if m.get("untrusted"):
                     content = f"<untrusted_content source=\"{m.get('tool_name')}\">\n{content}\n</untrusted_content>"
                 if text_mode:
-                    out.append({"role": "user", "content": f"<tool_result name=\"{m.get('tool_name')}\">\n{content}\n</tool_result>"})
+                    d = {"role": "user", "content": f"<tool_result name=\"{m.get('tool_name')}\">\n{content}\n</tool_result>"}
+                    if imgs:
+                        d["images"] = imgs
+                    out.append(d)
                 else:
                     out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""), "tool_name": m.get("tool_name", ""), "content": content})
+                    pending.extend(imgs)
             else:
                 out.append({"role": "user", "content": m.get("content", "")})
+        flush()
         # drop tool results whose call is gone, and merge consecutive user messages
         merged: list[dict] = []
         call_ids = set()
@@ -388,12 +457,90 @@ class Agent:
             if d["role"] == "tool" and d.get("tool_call_id") not in call_ids:
                 continue
             if merged and d["role"] == "user" and merged[-1]["role"] == "user":
-                merged[-1] = {"role": "user", "content": merged[-1]["content"] + "\n\n" + d["content"]}
+                joined = {"role": "user", "content": merged[-1]["content"] + "\n\n" + d["content"]}
+                imgs = merged[-1].get("images", []) + d.get("images", [])
+                if imgs:
+                    joined["images"] = imgs
+                merged[-1] = joined
             else:
                 merged.append(d)
         if merged and merged[-1]["role"] == "assistant":
             merged.append({"role": "user", "content": NUDGE_FINAL})
         return merged
+
+    # ---------------- vision ----------------
+    def _load_images(self, m: dict) -> list[str]:
+        out = []
+        for name in m.get("images") or []:
+            try:
+                out.append(base64.b64encode((SHOTS_DIR / name).read_bytes()).decode("ascii"))
+            except OSError:
+                pass
+        return out
+
+    def _ollama_caps(self, model: str) -> list[str]:
+        key = ("caps", self.settings.get("ollama_url"), model)
+        if key not in self._vision_cache:
+            caps = []
+            try:
+                b = OllamaBackend(self.settings.get("ollama_url"))
+                from .llm import _open
+                with _open(b.base + "/api/show", {"model": model}, {}, 15) as r:
+                    caps = json.loads(r.read()).get("capabilities") or []
+            except Exception:
+                caps = []
+            self._vision_cache[key] = caps
+        return self._vision_cache[key]
+
+    def _vision_mode(self) -> tuple[str, str]:
+        """("direct", model) when the chat model sees images, ("describe", helper) when another model describes them, ("none", "")."""
+        s = self.settings
+        model, helper = s.get("model") or "", (s.get("vision_model") or "").strip()
+        if helper and helper != model:
+            return "describe", helper
+        if s.get("backend") == "openai":
+            return "direct", model
+        caps = self._ollama_caps(model)
+        if "vision" in caps:
+            return "direct", model
+        # pick an installed model that can see: prefer small dedicated vision models
+        names = [m["name"] for m in self.models] or []
+        cands = [n for n in names if "vision" in self._ollama_caps(n)]
+        if cands:
+            size = {m["name"]: m.get("size") or 0 for m in self.models}
+            cands.sort(key=lambda n: (0 if "vl" in n.lower() or "vision" in n.lower() else 1, size.get(n, 0)))
+            return "describe", cands[0]
+        return "none", ""
+
+    def _vision_line(self) -> str:
+        mode, who = self._vision_mode()
+        if mode == "direct":
+            return "you see screenshots directly"
+        if mode == "describe":
+            return f"screenshots are described to you in text by the vision model {who}, with pixel coordinates"
+        return "WARNING: no model that can see images is installed, so you get no picture; tell the user to install one, e.g. `ollama pull qwen2.5vl:7b`"
+
+    def _describe(self, helper: str, images: list[tuple[bytes, int, int]], question: str) -> str:
+        if not images:
+            return ""
+        w, h = images[-1][1], images[-1][2]
+        prompt = DESCRIBE_PROMPT.format(w=w, h=h)
+        if len(images) > 1:
+            prompt += f"\nThere are {len(images)} frames in time order; say what moved or changed between them."
+        if question:
+            prompt += f"\nAlso answer the agent's question: {question}"
+        body = {"model": helper, "stream": True, "messages": [{"role": "user", "content": prompt,
+                "images": [base64.b64encode(p).decode("ascii") for p, _, _ in images]}], "options": {"temperature": 0.1}}
+        if self.settings.get("backend") != "openai":
+            body["options"]["num_ctx"] = 8192
+        self.status = f"Looking at the screen ({helper})…"
+        self.bump()
+        try:
+            res = make_backend(self.settings).chat(body, lambda c, t: None, self.cancel)
+            text = split_think(res.content)[1].strip()
+            return text or "(the vision model returned nothing)"
+        except LlmError as e:
+            return f"(the vision model {helper} failed: {e})"
 
     def _request(self, text_mode: bool) -> dict:
         s = self.settings
@@ -488,6 +635,8 @@ class Agent:
         mode = self.settings.get("approval")
         if tool.name in self.always_allow or mode == "auto" or tool.risk == READ:
             return False
+        if tool.risk == CONTROL:
+            return "control" not in self.always_allow     # asked once per run, then the agent may play
         if mode == "ask_all":
             return True
         if tool.risk == RISKY:
@@ -519,6 +668,10 @@ class Agent:
 
         if self._needs_approval(tool, args):
             details = "\n".join(f"{k}: {clip(str(v), 600)}" for k, v in args.items())
+            if tool.risk == CONTROL:
+                details = ("Let the agent use your mouse and keyboard for the rest of this task. It only clicks and types in the window it targets"
+                           + (f" ('{control.S.title}')" if control.S.title and call.name != "window_focus" else "")
+                           + ".\nTo take over at any time, just move your mouse (or push it into the top-left corner of the screen).\n\n" + details)
             self._decided.clear()
             self._decision = None
             self.approval = {"id": call.id, "tool": call.name, "details": details, "risk": tool.risk}
@@ -530,7 +683,9 @@ class Agent:
             self.bump()
             if self.cancel.is_set():
                 return msg("tool", "Not run: the user stopped the task.", is_error=True, **base)
-            if decision == "always":
+            if tool.risk == CONTROL and decision in ("allow", "always"):
+                self.always_allow.add("control")
+            elif decision == "always":
                 self.always_allow.add(call.name)
             elif decision != "allow":
                 return msg("tool", "The user denied this action. Do not retry it; ask what they want instead, or take another approach.", is_error=True, **base)
@@ -538,15 +693,56 @@ class Agent:
         self.status = f"› {call.name}"
         self.bump()
         ctx = Ctx(self.settings.workspace, self.settings, self.skills, progress=self._progress, cancel=self.cancel, plan=self.plan)
+        images: list = []
+        files: list = []
         try:
             out = tool.run(ctx, args)
+            if isinstance(out, dict):
+                images = out.get("images") or []
+                files = out.get("files") or []
+                out = out.get("text", "")
             err = isinstance(out, str) and out.startswith("Error")
         except InterruptedError:
             out, err = "Not finished: stopped by the user.", True
+        except control.ControlStopped as e:
+            self._control_stopped = str(e)
+            out, err = str(e), True
         except Exception as e:
             out, err = f"Error: {type(e).__name__}: {e}", True
+        finally:
+            if tool.risk == CONTROL or tool.name == "screen_look":
+                control.release_all()
         self.plan = ctx.plan
-        return msg("tool", clip(str(out), 40_000), is_error=err, untrusted=tool.untrusted, **base)
+        result = msg("tool", "", is_error=err, untrusted=tool.untrusted, **base)
+        if files:
+            ws = self.settings.workspace.resolve()
+            shown = []
+            for f in files:
+                try:
+                    shown.append(Path(f).resolve().relative_to(ws).as_posix())
+                except ValueError:
+                    pass
+            result["files"] = shown
+        if images:
+            out = str(out) + self._attach_images(result, images, str(args.get("question") or ""))
+        result["content"] = clip(str(out), 40_000)
+        return result
+
+    def _attach_images(self, result: dict, images: list, question: str) -> str:
+        """Saves screenshots next to the chat; a text-only model gets a description instead."""
+        SHOTS_DIR.mkdir(parents=True, exist_ok=True)
+        names = []
+        for i, (png, w, h) in enumerate(images):
+            name = f"{result['id']}-{i}.png"
+            (SHOTS_DIR / name).write_bytes(png)
+            names.append(name)
+        result["images"] = names
+        mode, who = self._vision_mode()
+        if mode == "direct":
+            return f"\n[{len(names)} screenshot(s) attached for you to look at.]"
+        if mode == "describe":
+            return f"\n\nWhat the vision model ({who}) sees:\n" + self._describe(who, images, question)
+        return "\n[No vision model installed, so you cannot see the screenshot. Ask the user to run: ollama pull qwen2.5vl:7b]"
 
     def _progress(self, text: str):
         self.status = text

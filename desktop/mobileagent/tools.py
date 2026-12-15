@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-READ, WRITE, RISKY = "read", "write", "risky"
+READ, WRITE, RISKY, CONTROL = "read", "write", "risky", "control"   # control = mouse and keyboard
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 MAX_OUT = 30_000
 
@@ -39,8 +39,11 @@ class Tool:
     risk: str
     run: Callable
     untrusted: bool = False
+    raw_schema: dict | None = None      # MCP tools bring their own JSON schema
 
     def schema(self) -> dict:
+        if self.raw_schema is not None:
+            return {"type": "function", "function": {"name": self.name, "description": self.description, "parameters": self.raw_schema}}
         props, req = {}, []
         for p in self.params:
             t = {"type": p.type, "description": p.description}
@@ -53,6 +56,11 @@ class Tool:
                                                  "parameters": {"type": "object", "properties": props, "required": req}}}
 
     def signature(self) -> str:
+        if self.raw_schema is not None:
+            props = (self.raw_schema or {}).get("properties") or {}
+            req = set((self.raw_schema or {}).get("required") or [])
+            ps = ", ".join(f"{k}{'' if k in req else '?'}: {(v or {}).get('type', 'any')}" for k, v in props.items())
+            return f"{self.name}({ps}): {self.description}"
         ps = ", ".join(f"{p.name}{'' if p.required else '?'}: {p.type}" for p in self.params)
         return f"{self.name}({ps}): {self.description}"
 
@@ -510,7 +518,7 @@ def t_delete_path(c: Ctx, a):
 
 
 def all_tools() -> list[Tool]:
-    from . import buildtools
+    from . import buildtools, controltools
     S, I, B, O, A = "string", "integer", "boolean", "object", "array"
     tools = [
         Tool("read_file", "Read a text file with line numbers. Large files: use offset/limit.",
@@ -552,4 +560,4 @@ def all_tools() -> list[Tool]:
         Tool("update_plan", "Show the user your checklist for a multi-step task. Send the whole list each time; mark finished items with [x].",
              [Param("items", A, "Checklist items, e.g. [\"[x] Read the code\", \"[ ] Fix the bug\"]")], READ, t_update_plan),
     ]
-    return tools + buildtools.tools()
+    return tools + buildtools.tools() + controltools.tools()

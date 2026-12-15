@@ -4,7 +4,7 @@ An AI agent that runs on your Android phone, plus a desktop version for Windows.
 
 It runs on **your own models**: Ollama on your PC, any OpenAI-compatible server, or a small model that runs on the phone itself. Nothing goes to a paid cloud service unless you point it at one.
 
-**Downloads:** see [Releases](../../releases). `MobileAgent-1.4.1.apk` is for Android 8.0 and up. `MobileAgent-Desktop-1.0.0.exe` is a single Windows exe that needs no install.
+**Downloads:** see [Releases](../../releases). `MobileAgent-1.4.1.apk` is for Android 8.0 and up. `MobileAgent-Desktop-1.1.0.exe` is a single Windows exe that needs no install.
 
 ---
 
@@ -68,13 +68,22 @@ The background shows the lab room.
 
 **Offline model on the phone.** One tap downloads a Qwen3 model (0.6B, 1.7B or 4B) and runs it with llama.cpp in Termux. No PC needed.
 
-### Desktop app (1.0.0)
+### Desktop app (1.1.0)
 
 The same agent as a Windows app in one exe. See [desktop/README.md](desktop/README.md).
 - Connects to Ollama or any OpenAI-compatible endpoint.
 - **Builds Android APKs on the PC.** It uses the JDK and Android SDK. If they're missing, a "Set up Android" button installs them. The app installs and launches the APK on a USB phone or emulator and reads its crash logs.
 - **Builds PC games.** It uses Python and pygame. It runs an automatic play test that presses keys and catches crashes, then packages the game as a single .exe with PyInstaller.
-- 32 tools. Its skills include an Android APK builder and a PC game builder.
+- **Plays and fixes games with your mouse and keyboard.**
+  - The agent sees the screen and plays the game itself: menus, movement, jumps, timed key combos.
+  - It finds bugs by playing, fixes the code, then replays to confirm the fix.
+  - Real-time games can be paused while the model thinks.
+  - Text-only models get each screenshot described by a vision model.
+  - It only clicks inside the chosen game window, and it stops the moment you move your mouse.
+- **Same tabs as the phone:** Chat, Image, Video, Library (Media, Files) and Settings (General, MCP servers, Skills).
+- **ComfyUI:** the Image and Video tabs, plus agent tools for images, image to video and your own workflows. It uses ComfyUI on the same PC (`http://127.0.0.1:8188`) or on another one.
+- **MCP servers:** add servers by URL (Streamable HTTP or SSE) or by command (local stdio servers such as `npx …` or `uvx …`). The agent can also write its own server in Python.
+- 55 tools. Its skills include an Android APK builder, a PC game builder and an MCP server creator.
 - The UI runs on a local server that only accepts connections from this PC and needs a new random token on each launch.
 
 ---

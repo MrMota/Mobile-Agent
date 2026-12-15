@@ -9,11 +9,12 @@ import uuid
 from pathlib import Path
 
 APP_NAME = "Mobile Agent"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 DATA_DIR = Path(os.environ.get("MA_DATA_DIR") or Path(os.environ.get("APPDATA") or Path.home()) / "MobileAgent")
 SETTINGS_FILE = DATA_DIR / "settings.json"
 CHATS_DIR = DATA_DIR / "chats"
+SHOTS_DIR = DATA_DIR / "shots"
 
 DEFAULTS = {
     "backend": "ollama",                 # ollama | openai
@@ -29,6 +30,10 @@ DEFAULTS = {
     "num_ctx": 0,                        # 0 = server default (Ollama)
     "custom_instructions": "",
     "disabled_skills": [],
+    "desktop_control": True,             # mouse, keyboard and screenshots (asks once per run unless approvals are off)
+    "vision_model": "",
+    "comfy_enabled": True,               # ComfyUI image/video tools and the Image and Video tabs
+    "comfy_url": "http://127.0.0.1:8188",                  # "" = automatic; else the model that describes screenshots for a text-only model
 }
 
 

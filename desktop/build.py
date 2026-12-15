@@ -20,6 +20,7 @@ def main():
         (PKG / "ui", "mobileagent/ui"),
         (PKG / "skills", "mobileagent/skills"),
         (PKG / "templates", "mobileagent/templates"),
+        (PKG / "comfyui", "mobileagent/comfyui"),
         (PKG / "apkcheck.py", "mobileagent"),
     ]
     args = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",

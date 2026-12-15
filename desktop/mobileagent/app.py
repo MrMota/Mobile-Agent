@@ -13,10 +13,15 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import base64
+import re
+
 from . import buildenv as be
 from . import buildtools
+from . import comfy
+from . import mcp as mcpmod
 from .agent import Agent
-from .config import APP_NAME, DATA_DIR, VERSION, Settings, resource_dir
+from .config import APP_NAME, DATA_DIR, SHOTS_DIR, VERSION, Settings, resource_dir
 from .skills import Skills
 from .tools import BACKGROUND, Ctx
 
@@ -25,7 +30,18 @@ TOKEN = secrets.token_urlsafe(24)
 
 settings = Settings()
 skills = Skills(settings)
-agent = Agent(settings, skills)
+mcp = mcpmod.McpManager(on_change=lambda: agent.bump())
+studio = comfy.Studio(settings, on_change=lambda: agent.bump())
+
+
+def extra_tools():
+    out = mcpmod.tools(mcp) + mcp.agent_tools(lambda: settings.workspace)
+    if settings.get("comfy_enabled"):
+        out += comfy.tools()
+    return out
+
+
+agent = Agent(settings, skills, extra_tools=extra_tools)
 setup_job = {"kind": "", "running": False, "log": "", "status": ""}
 
 
@@ -167,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
             v = int((q.get("v") or ["-1"])[0])
             snap = agent.wait(v, 25) if v >= 0 else agent.snapshot()
             snap["setup"] = setup_job
+            snap["studio"] = studio.state(settings.workspace)
             return self._json(snap)
         if path == "/api/settings":
             return self._json({"settings": settings.public(), "models": agent.models, "connection": agent.connection,
@@ -179,6 +196,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"items": media()})
         if path == "/api/buildtools":
             return self._json(build_status())
+        if path == "/api/comfy":
+            ws = settings.workspace
+            try:
+                wfs = comfy.list_workflows(ws)
+            except Exception:
+                wfs = []
+            return self._json({"url": settings.get("comfy_url"), "enabled": bool(settings.get("comfy_enabled")),
+                               "workflows": wfs, "studio": studio.state(ws), "media": media(60)})
+        if path == "/api/mcp":
+            return self._json({"servers": mcp.public()})
+        if path == "/api/shot":
+            name = (q.get("name") or [""])[0]
+            f = (SHOTS_DIR / name).resolve()
+            if not name.endswith(".png") or not f.is_relative_to(SHOTS_DIR.resolve()) or not f.is_file():
+                return self._send(404, b"not found", "text/plain")
+            return self._send(200, f.read_bytes(), "image/png")
         if path == "/api/file":
             root = settings.workspace.resolve()
             f = (root / (q.get("path") or [""])[0]).resolve()
@@ -222,6 +255,94 @@ class Handler(BaseHTTPRequestHandler):
             if reconnect:
                 threading.Thread(target=agent.refresh_models, daemon=True).start()
             return self._json({"ok": True, "settings": settings.public()})
+        if path == "/api/comfy/settings":
+            ch = {}
+            if "url" in b:
+                ch["comfy_url"] = comfy.normalize_url(str(b["url"]))
+            if "enabled" in b:
+                ch["comfy_enabled"] = bool(b["enabled"])
+            settings.update(ch)
+            agent.refresh_tools()
+            agent.bump()
+            return self._json({"ok": True, "url": settings.get("comfy_url")})
+        if path == "/api/comfy/test":
+            url = settings.get("comfy_url") or ""
+            try:
+                st = comfy.ComfyClient(url).system_stats()
+                ver = (st.get("system") or {}).get("comfyui_version", "")
+                gpu = ((st.get("devices") or [{}])[0].get("name") or "").split(" : ")[0]
+                return self._json({"ok": True, "detail": " · ".join(x for x in (f"ComfyUI {ver}".strip(), gpu) if x)})
+            except Exception as e:
+                return self._json({"ok": False, "detail": f"Not reachable: {e}"})
+        if path == "/api/comfy/import":
+            try:
+                n = comfy.import_workflow(settings.workspace, str(b.get("text", "")), str(b.get("name") or "workflow"))
+                return self._json({"ok": True, "name": n})
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)})
+        if path == "/api/studio/image":
+            err = studio.start("image", {"model": b.get("model", "krea2"), "prompt": str(b.get("prompt", "")).strip(),
+                                         "aspect_ratio": b.get("aspect_ratio", "1:1"), "expand_prompt": bool(b.get("expand_prompt"))})
+            return self._json({"ok": not err, "error": err})
+        if path == "/api/studio/video":
+            img = (settings.workspace / str(b.get("image", ""))).resolve()
+            if not img.is_relative_to(settings.workspace.resolve()) or not img.is_file():
+                return self._json({"ok": False, "error": "Choose a first-frame image"})
+            err = studio.start("video", {"image": str(img), "prompt": str(b.get("prompt", "")).strip(), "seconds": b.get("seconds", 5),
+                                         "aspect_ratio": b.get("aspect_ratio", "1:1"), "fast": bool(b.get("fast", True))})
+            return self._json({"ok": not err, "error": err})
+        if path == "/api/studio/cancel":
+            studio.cancel()
+            return self._json({"ok": True})
+        if path == "/api/upload":
+            name = re.sub(r"[^A-Za-z0-9._ -]", "_", str(b.get("name") or "image.png"))[:80] or "image.png"
+            if Path(name).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}:
+                return self._json({"ok": False, "error": "Only images can be uploaded"})
+            d = comfy.input_dir(settings.workspace)
+            dest, n = d / name, 1
+            while dest.exists():
+                dest = d / f"{Path(name).stem}_{n}{Path(name).suffix}"
+                n += 1
+            dest.write_bytes(base64.b64decode(str(b.get("data", "")).split(",")[-1]))
+            return self._json({"ok": True, "path": dest.relative_to(settings.workspace.resolve()).as_posix()})
+        if path == "/api/mcp/save":
+            old = mcp.find(str(b.get("id") or "")) if b.get("id") else None
+            headers = {}
+            h = str(b.get("header") or "")
+            if ":" in h:
+                k, v = h.split(":", 1)
+                headers[k.strip()] = v.strip()
+                if v.strip() == "•••" and old:
+                    headers[k.strip()] = (old.get("headers") or {}).get(k.strip(), "")
+            elif old and not h:
+                headers = {}
+            env = {}
+            for line in str(b.get("env") or "").splitlines():
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = v.strip()
+            try:
+                cfg = mcp.upsert({"id": b.get("id") or None, "name": str(b.get("name", "")), "url": str(b.get("url", "")),
+                                  "command": str(b.get("command", "")), "cwd": str(b.get("cwd", "")), "headers": headers, "env": env})
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)})
+            threading.Thread(target=mcp.connect, args=(cfg,), daemon=True).start()
+            return self._json({"ok": True, "id": cfg["id"]})
+        if path == "/api/mcp/toggle":
+            mcp.set_enabled(str(b.get("id")), bool(b.get("enabled")))
+            s = mcp.find(str(b.get("id")))
+            if s and b.get("enabled"):
+                threading.Thread(target=mcp.connect, args=(s,), daemon=True).start()
+            return self._json({"ok": True})
+        if path == "/api/mcp/connect":
+            targets = [mcp.find(str(b["id"]))] if b.get("id") else [s for s in mcp.servers if s.get("enabled", True)]
+            for s in targets:
+                if s:
+                    threading.Thread(target=mcp.connect, args=(s,), daemon=True).start()
+            return self._json({"ok": True})
+        if path == "/api/mcp/remove":
+            mcp.remove(str(b.get("id")))
+            return self._json({"ok": True})
         if path == "/api/refresh_models":
             threading.Thread(target=agent.refresh_models, daemon=True).start()
             return self._json({"ok": True})
@@ -265,6 +386,7 @@ def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     skills.ensure_bundled()
     threading.Thread(target=agent.refresh_models, daemon=True).start()
+    threading.Thread(target=mcp.connect_all, daemon=True).start()
     port = int(os.environ["MA_PORT"]) if os.environ.get("MA_PORT") else None
     srv, url = start_server(port)
     if "--server" in sys.argv:  # headless (testing): print the URL and keep serving
@@ -280,6 +402,7 @@ def main():
         webview.start(private_mode=False, storage_path=str(DATA_DIR / "webview"))
     finally:
         BACKGROUND.stop_all()
+        mcp.close_all()
         agent.stop()
         srv.shutdown()
 
