@@ -587,6 +587,7 @@ def tools(manager: McpManager) -> list[Tool]:
         f = d / "server.py"
         if f.exists():
             return f"{c.show(f)} already exists. Edit it, then mcp_refresh('{name}'), or pick another name."
+        c.checkpoint(d)
         d.mkdir(parents=True, exist_ok=True)
         f.write_text((resource_dir() / "templates" / "mcp" / "server.py").read_text("utf-8").replace(
             'SERVER_NAME = "my-server"', f'SERVER_NAME = "{name}"'), "utf-8")

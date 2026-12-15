@@ -54,6 +54,10 @@ Each server's tools become agent tools named `mcp_<server>__<tool>`. Servers rec
 To have the agent build its own server, ask for example "create an MCP server that tracks my expenses". It copies a standard-library Python template to `<workspace>/mcp/<name>/server.py`, tests it with `--selftest` and adds it.
 Logs from command servers are in `%APPDATA%\MobileAgent\mcp-logs`.
 
+## Undo and attachments
+- Every tool step that changed files (write, edit, delete, download, extract, new project) has an **Undo** button in the chat. It restores those files, and every later change in the chat, to how they were before. Files the agent created are deleted. Changes made by `run_command` or programs the agent started are not covered. Backups are kept for 14 days in `%APPDATA%\MobileAgent\checkpoints`.
+- Attach files to a message with the **+** button, by dropping them on the chat or by pasting. They are saved to `<workspace>\inbox`.
+
 ## Where things are
 - Workspace (the agent's files, projects, skills): `%USERPROFILE%\MobileAgent` (changeable in Settings)
 - Settings and chats: `%APPDATA%\MobileAgent`

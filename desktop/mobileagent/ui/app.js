@@ -128,7 +128,8 @@ function renderMessages() {
         let detail = `ARGUMENTS\n${prettyArgs(c.arguments)}`;
         if (r) detail += `\n\nRESULT\n${r.content}`;
         const shots = (r?.images || []).map(n => `<img class="shot" loading="lazy" src="${shotUrl(n)}" alt="screenshot">`).join("");
-        h += `<details class="tool ${cls}"><summary><i class="dot"></i><b>${esc(c.name)}</b><span class="arg">${esc(argPreview(c.arguments))}</span>${shots ? '<span class="cam">▣</span>' : ""}</summary>${shots ? `<div class="shots">${shots}</div>` : ""}<pre>${esc(detail)}</pre></details>`;
+        const undo = !r?.checkpoint ? "" : r.undone ? `<span class="undone">undone</span>` : s.running ? "" : `<button type="button" class="undo" data-undo="${esc(r.id)}" title="Put back the files this step changed">Undo</button>`;
+        h += `<details class="tool ${cls}"><summary><i class="dot"></i><b>${esc(c.name)}</b><span class="arg">${esc(argPreview(c.arguments))}</span>${shots ? '<span class="cam">▣</span>' : ""}${undo}</summary>${shots ? `<div class="shots">${shots}</div>` : ""}<pre>${esc(detail)}</pre></details>`;
         const media = (r?.files || []).filter(isMedia);
         if (media.length) h += `<div class="attach">${media.map(mediaEl).join("")}</div>`;
       }
@@ -584,3 +585,55 @@ $("#mcpForm").onsubmit = async e => {
   loadMcp();
   setTimeout(loadMcp, 1500); setTimeout(loadMcp, 5000);
 };
+
+
+/* ---------------- Undo file changes ---------------- */
+let undoTarget = null;
+msgsEl.addEventListener("click", e => {
+  const b = e.target.closest("[data-undo]"); if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const msgs = state.conversation.messages;
+  const idx = msgs.findIndex(m => m.id === b.dataset.undo); if (idx < 0) return;
+  const target = msgs[idx];
+  const count = msgs.slice(idx).filter(m => m.checkpoint && !m.undone).length;
+  const tool = target.tool_name || "this step";
+  undoTarget = target.id;
+  $("#undoText").textContent = count <= 1
+    ? `Restores the files changed by ${tool} to how they were before it. Files it created are deleted.`
+    : `Restores the files changed by ${tool} and by the ${count - 1} later file change${count > 2 ? "s" : ""} in this chat to how they were before. Files the agent created are deleted.`;
+  $("#undoDlg").showModal();
+});
+$("#undoCancel").onclick = () => $("#undoDlg").close();
+$("#undoOk").onclick = async () => {
+  $("#undoDlg").close();
+  if (!undoTarget) return;
+  const d = await api("undo", { id: undoTarget });
+  undoTarget = null;
+  if (!d.ok && d.error && d.error !== "failed") alert(d.error);
+};
+
+/* ---------------- Attach files to a message ---------------- */
+async function attachFiles(files) {
+  for (const f of files) {
+    const note = $("#attachNote");
+    note.hidden = false; note.textContent = `Attaching ${f.name}…`;
+    try {
+      const r = await fetch(`/api/attach?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/octet-stream" }, body: f });
+      const d = await r.json();
+      if (!d.ok) { note.textContent = d.error || "Attach failed"; continue; }
+      input.value = (input.value.trimEnd() + ` [attached file: ${d.path}] `).trimStart();
+      autosize(); input.focus();
+      note.hidden = true;
+    } catch (err) { note.textContent = "Attach failed: " + err; }
+  }
+}
+$("#attachBtn").onclick = () => $("#attachFile").click();
+$("#attachFile").onchange = () => { attachFiles([...$("#attachFile").files]); $("#attachFile").value = ""; };
+const chatTab = $("#tab-chat");
+chatTab.addEventListener("dragover", e => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); chatTab.classList.add("dropping"); } });
+chatTab.addEventListener("dragleave", e => { if (!chatTab.contains(e.relatedTarget)) chatTab.classList.remove("dropping"); });
+chatTab.addEventListener("drop", e => { e.preventDefault(); chatTab.classList.remove("dropping"); if (e.dataTransfer.files.length) attachFiles([...e.dataTransfer.files]); });
+input.addEventListener("paste", e => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); attachFiles(files); }
+});

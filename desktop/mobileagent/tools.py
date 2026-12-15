@@ -73,6 +73,16 @@ class Ctx:
     progress: Callable[[str], None] = lambda s: None
     cancel: threading.Event = field(default_factory=threading.Event)
     plan: list = field(default_factory=list)
+    recorder: object = None          # checkpoints.Recorder while a tool runs: makes its file changes undoable
+
+    def checkpoint(self, p: Path) -> str:
+        """Call before changing or deleting p. Returns a note to add to the result when the change has no undo."""
+        if self.recorder is None:
+            return ""
+        try:
+            return "" if self.recorder.snapshot(p) else " (no undo: larger than 50 MB)"
+        except Exception as e:
+            return f" (no undo: backup failed, {type(e).__name__})"
 
     def path(self, p: str | None) -> Path:
         p = (p or ".").strip().strip('"')
@@ -253,10 +263,11 @@ def t_read_file(c: Ctx, a):
 
 def t_write_file(c: Ctx, a):
     p = c.path(a["path"])
+    note = c.checkpoint(p)
     p.parent.mkdir(parents=True, exist_ok=True)
     existed = p.exists()
     p.write_text(a.get("content", ""), "utf-8", newline="")
-    return f"{'Overwrote' if existed else 'Created'} {c.show(p)} ({human(p.stat().st_size)})"
+    return f"{'Overwrote' if existed else 'Created'} {c.show(p)} ({human(p.stat().st_size)}){note}"
 
 
 def t_edit_file(c: Ctx, a):
@@ -275,6 +286,7 @@ def t_edit_file(c: Ctx, a):
         return "Error: old_text not found. Read the file again and copy the exact text (spaces and line breaks matter)."
     if n > 1 and not a.get("replace_all"):
         return f"Error: old_text occurs {n} times. Include more surrounding lines to make it unique, or set replace_all."
+    c.checkpoint(p)
     p.write_text(text.replace(old, new) if a.get("replace_all") else text.replace(old, new, 1), "utf-8", newline="")
     return f"Edited {c.show(p)} ({n if a.get('replace_all') else 1} replacement{'s' if n > 1 and a.get('replace_all') else ''})"
 
@@ -421,6 +433,7 @@ def t_download_file(c: Ctx, a):
         dest.mkdir(parents=True, exist_ok=True)
         name = Path(urllib.parse.urlparse(url).path).name or "download"
         dest = dest / name
+    note = c.checkpoint(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     done = 0
@@ -435,12 +448,13 @@ def t_download_file(c: Ctx, a):
             f.write(b)
             done += len(b)
             c.progress(f"Downloading {human(done)}" + (f" of {human(total)}" if total else ""))
-    return f"Downloaded {human(done)} to {c.show(dest)}"
+    return f"Downloaded {human(done)} to {c.show(dest)}{note}"
 
 
 def t_extract_archive(c: Ctx, a):
     src = c.path(a["path"])
     dest = c.path(a.get("dest") or str(src.with_suffix("")))
+    note = c.checkpoint(dest)
     dest.mkdir(parents=True, exist_ok=True)
     base = dest.resolve()
     if zipfile.is_zipfile(src):
@@ -456,7 +470,7 @@ def t_extract_archive(c: Ctx, a):
             n = len(t.getnames())
     else:
         return "Error: not a zip or tar archive"
-    return f"Extracted {n} entries to {c.show(dest)}"
+    return f"Extracted {n} entries to {c.show(dest)}{note}"
 
 
 def t_open_path(c: Ctx, a):
@@ -503,6 +517,7 @@ def t_delete_path(c: Ctx, a):
         return f"Error: not found: {p}"
     if p.resolve() in (c.workspace.resolve(), Path.home().resolve(), Path(p.anchor)):
         return "Error: refusing to delete that folder."
+    note = c.checkpoint(p)
     # move to the Recycle Bin when possible (recoverable)
     try:
         r = subprocess.run(powershell_args(
@@ -510,11 +525,11 @@ def t_delete_path(c: Ctx, a):
             f"[Microsoft.VisualBasic.FileIO.FileSystem]::{'DeleteDirectory' if p.is_dir() else 'DeleteFile'}("
             f"'{str(p)}', 'OnlyErrorDialogs', 'SendToRecycleBin')"), capture_output=True, creationflags=CREATE_NO_WINDOW, timeout=60)
         if r.returncode == 0 and not p.exists():
-            return f"Moved {p} to the Recycle Bin."
+            return f"Moved {p} to the Recycle Bin.{note}"
     except Exception:
         pass
     shutil.rmtree(p) if p.is_dir() else p.unlink()
-    return f"Deleted {p}."
+    return f"Deleted {p}.{note}"
 
 
 def all_tools() -> list[Tool]:

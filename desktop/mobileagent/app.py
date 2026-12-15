@@ -28,6 +28,7 @@ from .tools import BACKGROUND, Ctx
 UI = resource_dir() / "ui"
 TOKEN = secrets.token_urlsafe(24)
 
+MAX_ATTACH = 512 * 1024 * 1024
 settings = Settings()
 skills = Skills(settings)
 mcp = mcpmod.McpManager(on_change=lambda: agent.bump())
@@ -174,9 +175,38 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authed({}):
             return self._send(403, b'{"error":"bad token"}')
         try:
+            if u.path == "/api/attach":
+                return self.attach(urllib.parse.parse_qs(u.query))
             self.api_post(u.path, self._body())
         except Exception as e:
             self._json({"error": f"{type(e).__name__}: {e}"}, 500)
+
+    def attach(self, q):
+        """Chat attachment: the raw file bytes are the request body; saved to <workspace>/inbox."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > MAX_ATTACH:
+            self.close_connection = True
+            return self._json({"ok": False, "error": f"Files up to {MAX_ATTACH // (1024 * 1024)} MB can be attached."})
+        raw = Path((q.get("name") or ["file"])[0]).name
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw).strip(" .")[:120] or "file"
+        inbox = settings.workspace / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        dest, i = inbox / name, 1
+        while dest.exists():
+            dest = inbox / f"{Path(name).stem} ({i}){Path(name).suffix}"
+            i += 1
+        left = n
+        with open(dest, "wb") as f:
+            while left > 0:
+                b = self.rfile.read(min(1 << 20, left))
+                if not b:
+                    break
+                f.write(b)
+                left -= len(b)
+        if left:
+            dest.unlink(missing_ok=True)
+            return self._json({"ok": False, "error": "The upload was cut off."})
+        return self._json({"ok": True, "path": dest.relative_to(settings.workspace).as_posix(), "size": n})
 
     def api_get(self, path, q):
         if path == "/api/state":
@@ -255,6 +285,9 @@ class Handler(BaseHTTPRequestHandler):
             if reconnect:
                 threading.Thread(target=agent.refresh_models, daemon=True).start()
             return self._json({"ok": True, "settings": settings.public()})
+        if path == "/api/undo":
+            err = agent.undo_from(str(b.get("id", "")))
+            return self._json({"ok": not err, "error": err})
         if path == "/api/comfy/settings":
             ch = {}
             if "url" in b:

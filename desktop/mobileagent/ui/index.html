@@ -54,7 +54,10 @@
       <div class="status" id="status" hidden><span class="spin"></span><span id="statusText"></span></div>
       <form class="composer" id="composer">
         <textarea id="input" rows="1" placeholder="Message Mobile Agent  (Enter to send, Shift+Enter for a new line)"></textarea>
+        <p class="muted small" id="attachNote" hidden></p>
         <div class="cbar">
+          <button type="button" id="attachBtn" class="ghost icon" title="Attach files (or drop them on the chat, or paste)" aria-label="Attach files">+</button>
+          <input type="file" id="attachFile" multiple hidden>
           <span class="model" id="modelBadge"></span>
           <button type="button" id="continueBtn" class="ghost" hidden>Continue</button>
           <button type="button" id="stopBtn" class="danger" hidden>Stop</button>
@@ -244,6 +247,13 @@
     </div>
     </div>
   </section>
+
+<dialog id="undoDlg">
+  <h3>Undo file changes?</h3>
+  <p id="undoText" class="muted"></p>
+  <p class="muted small">Changes made by run_command or by programs the agent started are not undone.</p>
+  <div class="row end"><button type="button" class="ghost" id="undoCancel">Cancel</button><button type="button" class="primary" id="undoOk">Undo</button></div>
+</dialog>
 
 <dialog id="mcpDlg">
   <form method="dialog" id="mcpForm">

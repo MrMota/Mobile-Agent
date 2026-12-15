@@ -94,6 +94,7 @@ def t_android_new_project(c: Ctx, a):
         return "Error: package must look like com.example.app (lowercase letters, digits, dots)"
     if d.exists() and any(d.iterdir()):
         return f"Error: {d} is not empty. Pick a new folder."
+    c.checkpoint(d)
     src = TEMPLATES / "android"
     for f in src.rglob("*.tmpl"):
         rel = f.relative_to(src).as_posix()[:-5].replace("__PKGPATH__", pkg.replace(".", "/"))
@@ -325,6 +326,7 @@ def t_game_new_project(c: Ctx, a):
     name = (a.get("name") or "My Game").strip()
     if d.exists() and any(d.iterdir()):
         return f"Error: {d} is not empty. Pick a new folder."
+    c.checkpoint(d)
     src = TEMPLATES / "pygame"
     for f in src.rglob("*"):
         if f.is_file():

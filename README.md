@@ -83,6 +83,7 @@ The same agent as a Windows app in one exe. See [desktop/README.md](desktop/READ
 - **Same tabs as the phone:** Chat, Image, Video, Library (Media, Files) and Settings (General, MCP servers, Skills).
 - **ComfyUI:** the Image and Video tabs, plus agent tools for images, image to video and your own workflows. It uses ComfyUI on the same PC (`http://127.0.0.1:8188`) or on another one.
 - **MCP servers:** add servers by URL (Streamable HTTP or SSE) or by command (local stdio servers such as `npx …` or `uvx …`). The agent can also write its own server in Python.
+- **Undo and attachments:** Undo on any step that changed files puts them back, as on the phone. Attach files with +, drag and drop, or paste.
 - 55 tools. Its skills include an Android APK builder, a PC game builder and an MCP server creator.
 - The UI runs on a local server that only accepts connections from this PC and needs a new random token on each launch.
 

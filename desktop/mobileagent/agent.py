@@ -19,6 +19,7 @@ import uuid
 from datetime import date
 
 from . import buildenv as be
+from . import checkpoints
 from . import control
 from .config import SHOTS_DIR, ChatStore, new_conversation
 from .llm import AUTO_MODEL, Cancelled, LlmError, OllamaBackend, ToolCall, make_backend
@@ -76,6 +77,7 @@ class Agent:
         self._extra_tools = extra_tools or (lambda: [])     # ComfyUI and MCP tools change while the app runs
         self.tools = {}
         self.refresh_tools()
+        threading.Thread(target=checkpoints.prune, daemon=True).start()
         self.conv = new_conversation()
         self.lock = threading.RLock()
         self.changed = threading.Condition(self.lock)
@@ -176,9 +178,52 @@ class Agent:
 
     def delete_chat(self, cid: str):
         self.store.delete(cid)
+        checkpoints.delete_conversation(cid)
         if self.conv["id"] == cid and not self.running:
             self.conv = new_conversation()
         self.bump()
+
+    # ---------------- undo ----------------
+    def undo_count(self, message_id: str) -> int:
+        """How many tool calls Undo on message_id would unwind: it and every later file change in this chat."""
+        msgs = self.conv["messages"]
+        idx = next((i for i, m in enumerate(msgs) if m["id"] == message_id), -1)
+        if idx < 0:
+            return 0
+        return sum(1 for m in msgs[idx:] if m.get("checkpoint") and not m.get("undone"))
+
+    def undo_from(self, message_id: str) -> str:
+        """Restores the files changed by message_id's tool call and by every later one, newest first."""
+        if self.running:
+            return "Stop the agent first."
+        with self.lock:
+            msgs = self.conv["messages"]
+            idx = next((i for i, m in enumerate(msgs) if m["id"] == message_id), -1)
+            if idx < 0:
+                return "That step is not in this chat."
+            targets = [m for m in msgs[idx:] if m.get("checkpoint") and not m.get("undone")]
+            if not targets:
+                return "Nothing to undo."
+            try:
+                restored = checkpoints.restore_all(self.conv["id"], [m["checkpoint"] for m in targets])
+            except Exception as e:
+                self.append(msg("error", f"Undo failed: the backup could not be restored ({type(e).__name__}: {e})."))
+                return "failed"
+            for m in targets:
+                m["undone"] = True
+        names = ", ".join(m.get("tool_name") or "tool" for m in targets)
+        ws = self.settings.workspace
+        shown = []
+        for p in restored[:20]:
+            try:
+                shown.append(Path(p).resolve().relative_to(ws.resolve()).as_posix())
+            except ValueError:
+                shown.append(p)
+        listing = ", ".join(shown) + (" …" if len(restored) > 20 else "")
+        self.append(msg("nudge", f"The user undid the file changes of {len(targets)} tool call(s) ({names}). "
+                                 f"These paths are back to how they were before: {listing}. Read files again before editing them."))
+        self.append(msg("note", f"Undid {len(targets)} file change{'s' if len(targets) != 1 else ''}: {listing}"))
+        return ""
 
     # ---------------- control ----------------
     def send(self, text: str) -> bool:
@@ -692,7 +737,9 @@ class Agent:
 
         self.status = f"› {call.name}"
         self.bump()
-        ctx = Ctx(self.settings.workspace, self.settings, self.skills, progress=self._progress, cancel=self.cancel, plan=self.plan)
+        recorder = checkpoints.Recorder(self.conv["id"], call.name)
+        ctx = Ctx(self.settings.workspace, self.settings, self.skills, progress=self._progress, cancel=self.cancel, plan=self.plan,
+                  recorder=recorder)
         images: list = []
         files: list = []
         try:
@@ -714,6 +761,12 @@ class Agent:
                 control.release_all()
         self.plan = ctx.plan
         result = msg("tool", "", is_error=err, untrusted=tool.untrusted, **base)
+        try:
+            cp = recorder.commit()
+        except Exception:
+            cp = None
+        if cp:
+            result["checkpoint"] = cp
         if files:
             ws = self.settings.workspace.resolve()
             shown = []
